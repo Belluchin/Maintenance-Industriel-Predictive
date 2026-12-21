@@ -286,7 +286,10 @@ scrape_configs:
       - targets: ["host.docker.internal:8000"]
 ```
 
-The FastAPI application must be running for Prometheus to scrape its metrics.
+Before starting Compose, create `secrets/prometheus_api_token` with the same
+value as `API_VIEWER_TOKEN` and ensure it is readable by Prometheus inside the
+container. The `secrets/` directory is ignored by Git. The FastAPI application
+must be running with that viewer token for Prometheus to scrape its metrics.
 
 ### 4. Configure Grafana
 
@@ -396,7 +399,7 @@ The demo illustrates task dependencies, scheduled execution, metadata persistenc
   `DB_SSLMODE` for PostgreSQL TLS. Set `API_VIEWER_TOKEN`,
   `API_OPERATOR_TOKEN`, and `API_ADMIN_TOKEN` to unique values of at least 32
   characters. Prometheus must use the same viewer token as
-  `PROMETHEUS_BEARER_TOKEN`. See [`security/SECURITY_IMPLEMENTATION.md`](security/SECURITY_IMPLEMENTATION.md)
+  `secrets/prometheus_api_token`. See [`security/SECURITY_IMPLEMENTATION.md`](security/SECURITY_IMPLEMENTATION.md)
   for local setup, model digest updates, and deployment requirements.
 - The Grafana dashboard described here monitors the **orchestrator**, not the condition of industrial machines.
 - The future predictive-maintenance dashboard should display machine measurements, anomaly results, and estimated failure risk. It is a separate application-level visualization.

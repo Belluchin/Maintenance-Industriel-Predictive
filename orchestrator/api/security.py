@@ -58,7 +58,10 @@ def authenticate(authorization, required_role, tokens=None):
 
     matched_role = None
     for role, expected_token in tokens.items():
-        if hmac.compare_digest(supplied_token, expected_token):
+        if hmac.compare_digest(
+            supplied_token.encode("utf-8"),
+            expected_token.encode("utf-8"),
+        ):
             matched_role = role
     if matched_role is None:
         raise AuthenticationError("The bearer token is invalid.")

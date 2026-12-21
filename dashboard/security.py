@@ -21,6 +21,12 @@ def verify_basic_authorization(header, username, password):
     supplied_user, separator, supplied_password = decoded.partition(":")
     if not separator:
         return False
-    user_valid = hmac.compare_digest(supplied_user, username)
-    password_valid = hmac.compare_digest(supplied_password, password)
+    user_valid = hmac.compare_digest(
+        supplied_user.encode("utf-8"),
+        username.encode("utf-8"),
+    )
+    password_valid = hmac.compare_digest(
+        supplied_password.encode("utf-8"),
+        password.encode("utf-8"),
+    )
     return user_valid and password_valid

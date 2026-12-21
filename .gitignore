@@ -21,3 +21,7 @@ data_lake/
 
 # Dependencies
 node_modules/
+
+# Local secrets and runtime logs
+secrets/
+logs/

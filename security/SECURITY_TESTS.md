@@ -2,8 +2,8 @@
 
 ## Tests added
 
-`security/tests/test_security_helpers.py` uses only Python's standard library
-and covers:
+`security/tests/test_security_helpers.py` and
+`security/tests/test_regressions.py` use Python's standard library and cover:
 
 - Viewer/operator/admin permission boundaries and cumulative permissions.
 - Missing, malformed, invalid, short, and duplicate API token configuration.
@@ -12,22 +12,26 @@ and covers:
 - Required PostgreSQL URL and allowed SSL-mode validation.
 - Verification of the repository machine-failure model digest, rejection of a
   modified artifact, and rejection of symlink artifacts.
+- Regression checks for the `pipeline.load` import, non-ASCII credentials,
+  disabled API docs, Prometheus token-file configuration, and ignored local
+  secrets.
 
 ## Execution results
 
 | Check | Command | Result |
 |---|---|---|
-| Focused dependency-free security tests | `python -m unittest discover -s security/tests -v` | **PASSED** — 12 tests executed, 12 passed. |
-| Python syntax compilation | `python -m compileall -q orchestrator/api pipeline dashboard` | **PASSED** — command exited successfully. |
+| Focused dependency-free security tests | `python -m unittest discover -s security/tests -v` | **PASSED** — 18 tests executed, 18 passed. |
+| Python syntax compilation | `python -m compileall -q orchestrator/api orchestrator/core pipeline dashboard` | **PASSED** — command exited successfully. |
 | Existing project test suite | `python -m pytest` | **NOT EXECUTED** — pytest is not installed in the environment (`No module named pytest`). |
 | API integration/authorization tests | Not run | **NOT EXECUTED** — FastAPI, Pydantic, and HTTPX are not installed in the environment. |
 | Dashboard/database integration tests | Not run | **NOT EXECUTED** — dashboard and PostgreSQL Python dependencies are absent, and no database service was configured. |
 | Compose startup and container checks | Not run | **NOT EXECUTED** — no Compose validation/startup was performed. |
 | Full API startup and end-to-end compatibility | Not run | **NOT EXECUTED** — required application packages and PostgreSQL are unavailable. |
 
-The existing pipeline tests were not reported as passing. The helper tests do
-not substitute for route-level tests, tests of malformed Pandas sensor frames,
-or a database-backed compatibility run.
+The regression tests verify the specific prior defects without pretending to
+be full HTTP or deployment integration tests. They do not substitute for route
+authorization tests, malformed Pandas sensor-frame tests, or database-backed
+compatibility checks.
 
 ## Limitations and follow-up
 

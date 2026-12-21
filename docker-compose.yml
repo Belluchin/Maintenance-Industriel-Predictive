@@ -5,15 +5,13 @@ services:
     container_name: orchestrator-prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
-      - "--config.expand-env"
     ports:
       - "127.0.0.1:9090:9090"
-    environment:
-      PROMETHEUS_BEARER_TOKEN: ${PROMETHEUS_BEARER_TOKEN:?Set PROMETHEUS_BEARER_TOKEN}
     security_opt:
       - no-new-privileges:true
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./secrets/prometheus_api_token:/etc/prometheus/secrets/api_token:ro
       - prometheus_data:/prometheus
     extra_hosts:
       - "host.docker.internal:host-gateway"

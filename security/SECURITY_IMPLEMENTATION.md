@@ -92,8 +92,10 @@ million rows.
 
 Compose binds Prometheus and Grafana to `127.0.0.1`, pins image versions, and
 sets `no-new-privileges`. Set `GRAFANA_ADMIN_PASSWORD`; do not rely on Grafana
-defaults. Prometheus sends a bearer token when scraping `/metrics`; set
-`PROMETHEUS_BEARER_TOKEN` to the same value as `API_VIEWER_TOKEN`.
+defaults. Prometheus reads its scrape bearer token from the ignored local file
+`secrets/prometheus_api_token`; it must contain the same token configured as
+`API_VIEWER_TOKEN`. Create the file before starting Compose, and ensure the
+Prometheus container's unprivileged user can read it. Never commit the file.
 
 The monitoring services are still on a Compose network with the host gateway
 available to scrape a host-run API. Do not publish these ports publicly. For a
@@ -109,7 +111,6 @@ From the repository root, create process-local secrets without committing them:
 export API_VIEWER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(36))')"
 export API_OPERATOR_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(36))')"
 export API_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(36))')"
-export PROMETHEUS_BEARER_TOKEN="$API_VIEWER_TOKEN"
 export DASHBOARD_USER="maintenance-operator"
 export DASHBOARD_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
 export DB_SSLMODE="prefer"
@@ -137,8 +138,18 @@ python -m dashboard.app
 ```
 
 Start monitoring locally with `docker compose up -d` from the repository root.
-Compose refuses to start if required Grafana or Prometheus secrets are absent.
-The default Prometheus scrape target remains the host API on port 8000.
+Before starting Compose, create the ignored Prometheus token file and make it
+readable by the container's unprivileged user:
+
+```bash
+mkdir -p secrets
+printf '%s' "$API_VIEWER_TOKEN" > secrets/prometheus_api_token
+chmod 0444 secrets/prometheus_api_token
+```
+
+Set `GRAFANA_ADMIN_PASSWORD` in the environment used by Compose. The default
+Prometheus scrape target remains the host API on port 8000. Remove the local
+token file when monitoring is no longer needed.
 
 `DATABASE_URL` is shown as a placeholder above; URL-encode special characters
 in credentials. Configure database certificates and `verify-full` when TLS is
