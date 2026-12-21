@@ -32,7 +32,8 @@ are not treated as verified findings.
 | `python -m compileall -q orchestrator/api orchestrator/core pipeline dashboard` | **PASSED**. |
 | `git diff --check` | **PASSED**. |
 | `git check-ignore -v secrets/prometheus_api_token` | **PASSED** — token path is ignored by `.gitignore`. |
-| GitHub Actions `security` workflow | **NOT EXECUTED** — GitHub concluded `action_required` before starting any jobs; no CI result is available. |
+| GitHub Actions `security` workflow (push event) | **PASSED** — compilation and dependency-free test job completed successfully. |
+| GitHub Actions `security` workflow (pull-request event) | **NOT EXECUTED** — GitHub concluded `action_required` before starting jobs. |
 | Existing `pytest` tests | **NOT EXECUTED** — pytest is not installed. |
 | API route integration tests | **NOT EXECUTED** — FastAPI, Pydantic, and HTTPX are not installed. |
 | PostgreSQL/dashboard integration | **NOT EXECUTED** — dependencies and a test database are unavailable. |
