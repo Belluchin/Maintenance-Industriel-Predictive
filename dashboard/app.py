@@ -10,6 +10,7 @@ IDBI BOURASS & NEBACH — Pure Dark Command Center:
 """
 
 import json
+import logging
 import os
 import re
 import time
@@ -20,16 +21,16 @@ from urllib.parse import quote
 import pandas as pd
 import plotly.graph_objects as go
 from dash import Dash, Input, Output, callback_context, dcc, html
+from flask import make_response, request
+
+from dashboard.security import verify_basic_authorization
+from pipeline.db_config import require_database_url, ssl_mode
 
 # ----------------------------------------------------------------------------
 # configuration
 # ----------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPORT_DIR = Path(os.getenv("ML_DIR", PROJECT_ROOT / "ml")) / "reports"
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql://postgres:postgres123@localhost:5433/maintanence_industry",
-)
 SCHEMA = os.getenv("WAREHOUSE_SCHEMA", "industrial")
 if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", SCHEMA):
     raise SystemExit(f"invalid WAREHOUSE_SCHEMA: {SCHEMA!r}")
@@ -49,6 +50,9 @@ RISK_ORDER = ["high", "medium", "low"]
 BG_CARD, INK, INK2, GRID = "#0c1322", "#f8fafc", "#94a3b8", "rgba(148,163,184,0.14)"
 
 _cache = {}
+logger = logging.getLogger(__name__)
+DASHBOARD_USER = os.getenv("DASHBOARD_USER", "")
+DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "")
 
 
 class DashboardError(Exception):
@@ -65,18 +69,32 @@ def query(sql, params=None):
     except ImportError as error:
         raise DashboardError("psycopg2 is not installed: pip install psycopg2-binary") from error
     try:
-        conn = psycopg2.connect(DATABASE_URL, connect_timeout=8)
-    except psycopg2.OperationalError as error:
-        raise DashboardError(f"cannot connect to PostgreSQL (check DATABASE_URL): {error}") from error
+        conn = psycopg2.connect(
+            require_database_url(),
+            connect_timeout=8,
+            sslmode=ssl_mode(),
+            application_name="industrial-maintenance-dashboard",
+        )
+    except (psycopg2.OperationalError, ValueError) as error:
+        logger.exception("Dashboard database connection failed.")
+        raise DashboardError(
+            "Cannot connect to PostgreSQL; check database configuration."
+        ) from error
     try:
         with conn, conn.cursor() as cur:
             try:
                 cur.execute(sql, params)
             except psycopg2.errors.UndefinedTable as error:
+                logger.exception("Dashboard query references a missing database table.")
                 raise DashboardError(
-                    f"table missing: {error}. Run the load and prediction steps first."
+                    "Required dashboard data is unavailable. Run the load and prediction steps."
                 ) from error
             df = pd.DataFrame(cur.fetchall(), columns=[d[0] for d in cur.description])
+    except DashboardError:
+        raise
+    except psycopg2.Error as error:
+        logger.exception("Dashboard database query failed.")
+        raise DashboardError("Dashboard data query failed.") from error
     finally:
         conn.close()
     _cache[key] = (time.time(), df)
@@ -558,6 +576,33 @@ def page_for(pathname):
 
 app = Dash(__name__, title="Industrial maintenance — IDBI BOURASS & NEBACH", suppress_callback_exceptions=True)
 
+
+@app.server.before_request
+def require_dashboard_login():
+    authenticated = verify_basic_authorization(
+        request.headers.get("Authorization"),
+        DASHBOARD_USER,
+        DASHBOARD_PASSWORD,
+    )
+    if authenticated is None:
+        return make_response("Dashboard authentication is not configured.", 503)
+    if not authenticated:
+        response = make_response("Authentication required.", 401)
+        response.headers["WWW-Authenticate"] = 'Basic realm="Industrial Maintenance"'
+        return response
+
+
+@app.server.after_request
+def set_security_headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 app.layout = html.Div(
     className="shell",
     children=[
@@ -646,15 +691,16 @@ def render(pathname, source, unseen, _tick, _clicks):
     if any(t["prop_id"].startswith("refresh") for t in callback_context.triggered):
         _cache.clear()
     key = page_for(pathname)
-    label, _, title, sub, uses_filters, builder = PAGES[key]
+    _, _, title, sub, uses_filters, builder = PAGES[key]
     stamp = f"· updated {datetime.now():%H:%M:%S}"
     filters_style = {} if uses_filters else {"display": "none"}
     try:
         content = builder(source, bool(unseen))
     except DashboardError as error:
         content = [html.Div(f"{error}", className="msg err")]
-    except Exception as error:
-        content = [html.Div(f"Unexpected error in '{label}': {type(error).__name__}: {error}", className="msg err")]
+    except Exception:
+        logger.exception("Unexpected dashboard rendering failure for page %s.", key)
+        content = [html.Div("Dashboard data could not be displayed.", className="msg err")]
     return content, stamp, title, sub, filters_style
 
 

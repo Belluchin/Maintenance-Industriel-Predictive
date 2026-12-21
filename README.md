@@ -166,6 +166,7 @@ DB_PORT=5432
 DB_NAME=your_database_name
 DB_USER=your_database_user
 DB_PASSWORD=your_database_password
+DB_SSLMODE=prefer
 ```
 
 Replace the example values with your local PostgreSQL connection details.
@@ -388,6 +389,15 @@ The demo illustrates task dependencies, scheduled execution, metadata persistenc
 
 ## Notes and limitations
 
+- **Security configuration:** The API now requires bearer tokens and returns
+  `503` until role tokens are configured. The dashboard requires
+  `DASHBOARD_USER` and a `DASHBOARD_PASSWORD` of at least 16 characters.
+  Pipeline/database and dashboard access require `DATABASE_URL`; configure
+  `DB_SSLMODE` for PostgreSQL TLS. Set `API_VIEWER_TOKEN`,
+  `API_OPERATOR_TOKEN`, and `API_ADMIN_TOKEN` to unique values of at least 32
+  characters. Prometheus must use the same viewer token as
+  `PROMETHEUS_BEARER_TOKEN`. See [`security/SECURITY_IMPLEMENTATION.md`](security/SECURITY_IMPLEMENTATION.md)
+  for local setup, model digest updates, and deployment requirements.
 - The Grafana dashboard described here monitors the **orchestrator**, not the condition of industrial machines.
 - The future predictive-maintenance dashboard should display machine measurements, anomaly results, and estimated failure risk. It is a separate application-level visualization.
 - The current scheduler is process-local. Use one Uvicorn worker for this implementation; multiple workers would create separate scheduler instances.

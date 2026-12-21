@@ -1,10 +1,17 @@
 services:
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.17.0
     container_name: orchestrator-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--config.expand-env"
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
+    environment:
+      PROMETHEUS_BEARER_TOKEN: ${PROMETHEUS_BEARER_TOKEN:?Set PROMETHEUS_BEARER_TOKEN}
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -12,10 +19,14 @@ services:
       - "host.docker.internal:host-gateway"
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.4.0
     container_name: orchestrator-grafana
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - grafana_data:/var/lib/grafana
     depends_on:

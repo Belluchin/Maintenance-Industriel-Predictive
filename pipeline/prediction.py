@@ -37,6 +37,7 @@ import numpy as np
 import pandas as pd
 
 from pipeline import load
+from pipeline import model_security
 from pipeline.ML import training as tn
 
 log = logging.getLogger("prediction")
@@ -52,10 +53,20 @@ class PredictionError(Exception):
 
 def load_bundle(name):
     import joblib
+    if name not in tn.MODELS:
+        raise PredictionError(f"Unknown model: {name}")
     path = tn.MODEL_DIR / f"{name}.pkl"
     if not path.exists():
         raise PredictionError(f"{path} not found: run python -m pipeline.ML.training all")
+    try:
+        model_security.verify_model_artifact(path, name)
+    except (OSError, ValueError) as error:
+        raise PredictionError(f"Model artifact verification failed for {name}.") from error
     bundle = joblib.load(path)
+    if not isinstance(bundle, dict) or not {"spec", "pipeline", "kind", "threshold", "watch_threshold"} <= bundle.keys():
+        raise PredictionError(f"Model bundle {name} has an invalid structure.")
+    if bundle.get("kind") != tn.MODELS[name]["kind"]:
+        raise PredictionError(f"Model bundle type does not match {name}.")
     import sklearn
     if bundle.get("sklearn_version") != sklearn.__version__:
         log.warning("[predict] %s was trained with scikit-learn %s, now %s: retrain if you "
@@ -66,7 +77,14 @@ def load_bundle(name):
 def score_frame(bundle, df):
     """Return a DataFrame (same index as df) with score, risk_level, alert."""
     spec = bundle["spec"]
+    expected_columns = tn.features(spec)
+    if not df.columns.is_unique or not set(expected_columns).issubset(df.columns):
+        raise PredictionError("Prediction input is missing required features or has duplicate columns.")
+    if len(df) > 1_000_000:
+        raise PredictionError("Prediction input exceeds the 1,000,000-row limit.")
     df = tn.clean_types(df, spec)
+    if not np.isfinite(df[spec["numeric"]].to_numpy(dtype=float, na_value=np.nan)).all():
+        raise PredictionError("Prediction input contains non-finite numeric values.")
     X = df[tn.features(spec)]
     pipe = bundle["pipeline"]
     if bundle["kind"] == "classifier":

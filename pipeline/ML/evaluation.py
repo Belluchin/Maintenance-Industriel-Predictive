@@ -24,6 +24,7 @@ import sys
 import numpy as np
 
 from pipeline.ML import training as tn
+from pipeline.model_security import verify_model_artifact
 
 log = logging.getLogger("evaluation")
 
@@ -54,6 +55,10 @@ def _bundle(name):
     path = tn.MODEL_DIR / f"{name}.pkl"
     if not path.exists():
         raise tn.TrainingError(f"{path} not found: run python -m pipeline.ML.training all")
+    try:
+        verify_model_artifact(path, name)
+    except (OSError, ValueError) as error:
+        raise tn.TrainingError(f"Model artifact verification failed for {name}.") from error
     return joblib.load(path)
 
 
