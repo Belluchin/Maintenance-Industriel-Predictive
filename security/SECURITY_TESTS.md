@@ -23,8 +23,8 @@
 | Focused dependency-free security tests | `python -m unittest discover -s security/tests -v` | **PASSED** — 18 tests executed, 18 passed. |
 | Python syntax compilation | `python -m compileall -q orchestrator/api orchestrator/core pipeline dashboard` | **PASSED** — command exited successfully. |
 | Existing project test suite | `python -m pytest` | **NOT EXECUTED** — pytest is not installed in the environment (`No module named pytest`). |
-| GitHub Actions `security` workflow | Push run | **PASSED** — compilation and dependency-free security/regression tests completed successfully. |
-| GitHub Actions `security` workflow | Pull-request run | **NOT EXECUTED** — GitHub concluded `action_required` before starting jobs. |
+| GitHub Actions `security` workflow | Push run for commit `1ef7031` | **PASSED** — compilation and dependency-free security/regression tests completed successfully. |
+| GitHub Actions `security` workflow | Runs for later documentation-only commits | **NOT EXECUTED** — GitHub concluded `action_required` before starting jobs; latest commit has no CI result. |
 | API integration/authorization tests | Not run | **NOT EXECUTED** — FastAPI, Pydantic, and HTTPX are not installed in the environment. |
 | Dashboard/database integration tests | Not run | **NOT EXECUTED** — dashboard and PostgreSQL Python dependencies are absent, and no database service was configured. |
 | Compose startup and container checks | Not run | **NOT EXECUTED** — no Compose validation/startup was performed. |
