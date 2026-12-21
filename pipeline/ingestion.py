@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import logging
+import math
 import os
 import random
 import time
@@ -27,6 +28,12 @@ LAKE_DIR = Path(os.getenv("LAKE_DIR", PROJECT_ROOT / "data_lake"))
 
 # Share of streamed events receiving an injected fault (0 = clean stream).
 STREAM_FAULT_RATE = float(os.getenv("STREAM_FAULT_RATE", "0"))
+if not math.isfinite(STREAM_FAULT_RATE) or not 0 <= STREAM_FAULT_RATE <= 1:
+    raise ValueError("STREAM_FAULT_RATE must be a finite value between 0 and 1.")
+MAX_SOURCE_BYTES = int(os.getenv("MAX_SOURCE_BYTES", str(512 * 1024 * 1024)))
+if MAX_SOURCE_BYTES <= 0:
+    raise ValueError("MAX_SOURCE_BYTES must be a positive integer.")
+MAX_STREAM_BATCH_SIZE = 10_000
 
 # Files are matched with glob patterns, so exact file names do not matter.
 DATASETS = {
@@ -92,9 +99,23 @@ def _find_source_file(name):
     if spec is None:
         raise IngestionError(f"Unknown dataset '{name}'")
 
+    root = DATA_DIR.resolve()
     matches = sorted(DATA_DIR.glob(spec["pattern"]), key=lambda p: p.stat().st_mtime)
     if not matches:
         raise IngestionError(f"No file matching '{spec['pattern']}' in {DATA_DIR}")
+    safe_matches = []
+    for path in matches:
+        resolved = path.resolve()
+        if path.is_symlink() or not resolved.is_relative_to(root):
+            raise IngestionError(f"Dataset source '{path.name}' must be a regular file inside DATA_DIR.")
+        if not resolved.is_file():
+            raise IngestionError(f"Dataset source '{path.name}' is not a regular file.")
+        if resolved.stat().st_size > MAX_SOURCE_BYTES:
+            raise IngestionError(
+                f"Dataset source '{path.name}' exceeds MAX_SOURCE_BYTES."
+            )
+        safe_matches.append(path)
+    matches = safe_matches
     if len(matches) > 1:
         logger.warning("Several files match '%s'; using %s", name, matches[-1].name)
     return matches[-1]
@@ -218,8 +239,17 @@ def ingest_batch(datasets=None, force=False):
 
 def get_latest_batch(name):
     """For downstream steps: newest manifest entry of a dataset (or None)."""
+    if name not in DATASETS:
+        raise IngestionError(f"Unknown dataset '{name}'")
     entries = _load_json(manifest_path()).get(name, [])
-    return entries[-1] if entries else None
+    if not entries:
+        return None
+    entry = entries[-1]
+    path = Path(entry.get("path", "")).resolve()
+    root = raw_batch_dir(name).resolve()
+    if not path.is_relative_to(root) or path.suffix != ".csv" or not path.is_file():
+        raise IngestionError(f"Batch manifest contains an invalid path for dataset '{name}'.")
+    return entry
 
 
 # =============================================================================
@@ -255,7 +285,11 @@ def emit_micro_batch(name, batch_size=None, loop=True, fault_rate=0.0, rng=None)
     if spec is None or not spec["streamable"]:
         raise IngestionError(f"Dataset '{name}' is not streamable")
 
-    batch_size = batch_size or spec.get("batch_size", 50)
+    batch_size = spec.get("batch_size", 50) if batch_size is None else batch_size
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= MAX_STREAM_BATCH_SIZE:
+        raise IngestionError(f"batch_size must be an integer between 1 and {MAX_STREAM_BATCH_SIZE}.")
+    if not math.isfinite(fault_rate) or not 0 <= fault_rate <= 1:
+        raise IngestionError("fault_rate must be a finite value between 0 and 1.")
     rng = rng or random
     source = _find_source_file(name)
 
@@ -323,6 +357,10 @@ def ingest_stream(datasets=None, fault_rate=None):
 
 def run_continuous(datasets=None, interval=2.0, max_batches=None, fault_rate=None):
     """Standalone demo mode: one micro-batch every `interval` seconds."""
+    if not math.isfinite(interval) or interval <= 0:
+        raise IngestionError("interval must be a finite positive number.")
+    if max_batches is not None and max_batches < 0:
+        raise IngestionError("max_batches cannot be negative.")
     count = 0
     try:
         while max_batches is None or count < max_batches:

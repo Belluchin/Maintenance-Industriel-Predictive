@@ -6,7 +6,7 @@ import uuid
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 
 from core.backfill_manager import BackfillManager
 
@@ -19,11 +19,53 @@ from api.schemas import (
     RunSummary,
     TriggerResponse,
 )
+from api.security import (
+    AuthenticationError,
+    AuthenticationNotConfigured,
+    AuthorizationError,
+    authenticate,
+    sanitize_execution_records,
+)
 
 
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+
+def require_role(required_role):
+    def dependency(
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ):
+        try:
+            role = authenticate(authorization, required_role)
+        except AuthenticationNotConfigured:
+            logger.error("API authentication is unavailable; role tokens are not configured.")
+            raise HTTPException(
+                status_code=503,
+                detail="API authentication is not configured.",
+            )
+        except AuthenticationError:
+            logger.warning(
+                "security_event=authentication_failed client=%s",
+                request.client.host if request.client else "unknown",
+            )
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        except AuthorizationError:
+            logger.warning(
+                "security_event=authorization_denied required_role=%s client=%s",
+                required_role,
+                request.client.host if request.client else "unknown",
+            )
+            raise HTTPException(status_code=403, detail="Insufficient role.")
+        return role
+
+    return dependency
 
 
 # -------------------------
@@ -32,6 +74,8 @@ logger = logging.getLogger(__name__)
 
 # In-memory storage for background backfill jobs.
 _BACKFILL_JOBS = {}
+MAX_ACTIVE_BACKFILLS = 5
+MAX_STORED_BACKFILL_JOBS = 100
 
 # Protects concurrent access to job information.
 _BACKFILL_LOCK = threading.RLock()
@@ -116,7 +160,7 @@ def convert_run_to_summary(run: dict) -> RunSummary:
 # HEALTH CHECK
 # -------------------------
 
-@router.get("/health")
+@router.get("/health", dependencies=[Depends(require_role("viewer"))])
 def health_check(request: Request):
 
     scheduler = get_scheduler(request)
@@ -155,7 +199,11 @@ def health_check(request: Request):
 # DAG ENDPOINTS
 # -------------------------
 
-@router.get("/dags", response_model=list[DAGInfo])
+@router.get(
+    "/dags",
+    response_model=list[DAGInfo],
+    dependencies=[Depends(require_role("viewer"))],
+)
 def list_dags(request: Request):
 
     scheduler = get_scheduler(request)
@@ -168,7 +216,11 @@ def list_dags(request: Request):
     ]
 
 
-@router.get("/dags/{dag_id}", response_model=DAGInfo)
+@router.get(
+    "/dags/{dag_id}",
+    response_model=DAGInfo,
+    dependencies=[Depends(require_role("viewer"))],
+)
 def get_dag(dag_id: str, request: Request):
 
     scheduler = get_scheduler(request)
@@ -191,7 +243,8 @@ def get_dag(dag_id: str, request: Request):
 
 @router.post(
     "/dags/{dag_id}/trigger",
-    response_model=TriggerResponse
+    response_model=TriggerResponse,
+    dependencies=[Depends(require_role("operator"))],
 )
 def trigger_dag(dag_id: str, request: Request):
 
@@ -202,16 +255,16 @@ def trigger_dag(dag_id: str, request: Request):
     try:
         scheduler.trigger_dag(dag_id)
 
-    except RuntimeError as error:
+    except RuntimeError:
         raise HTTPException(
             status_code=409,
-            detail=str(error)
+            detail="The DAG cannot be triggered in its current state."
         )
 
-    except ValueError as error:
+    except ValueError:
         raise HTTPException(
             status_code=400,
-            detail=str(error)
+            detail="The DAG trigger request is invalid."
         )
 
     return TriggerResponse(
@@ -220,7 +273,10 @@ def trigger_dag(dag_id: str, request: Request):
     )
 
 
-@router.post("/dags/{dag_id}/pause")
+@router.post(
+    "/dags/{dag_id}/pause",
+    dependencies=[Depends(require_role("admin"))],
+)
 def pause_dag(dag_id: str, request: Request):
 
     scheduler = get_scheduler(request)
@@ -230,16 +286,16 @@ def pause_dag(dag_id: str, request: Request):
     try:
         scheduler.pause_dag(dag_id)
 
-    except RuntimeError as error:
+    except RuntimeError:
         raise HTTPException(
             status_code=409,
-            detail=str(error)
+            detail="The DAG cannot be paused in its current state."
         )
 
-    except ValueError as error:
+    except ValueError:
         raise HTTPException(
             status_code=400,
-            detail=str(error)
+            detail="The DAG pause request is invalid."
         )
 
     return {
@@ -248,7 +304,10 @@ def pause_dag(dag_id: str, request: Request):
     }
 
 
-@router.post("/dags/{dag_id}/resume")
+@router.post(
+    "/dags/{dag_id}/resume",
+    dependencies=[Depends(require_role("admin"))],
+)
 def resume_dag(dag_id: str, request: Request):
 
     scheduler = get_scheduler(request)
@@ -258,16 +317,16 @@ def resume_dag(dag_id: str, request: Request):
     try:
         scheduler.resume_dag(dag_id)
 
-    except RuntimeError as error:
+    except RuntimeError:
         raise HTTPException(
             status_code=409,
-            detail=str(error)
+            detail="The DAG cannot be resumed in its current state."
         )
 
-    except ValueError as error:
+    except ValueError:
         raise HTTPException(
             status_code=400,
-            detail=str(error)
+            detail="The DAG resume request is invalid."
         )
 
     return {
@@ -280,7 +339,11 @@ def resume_dag(dag_id: str, request: Request):
 # EXECUTION HISTORY
 # -------------------------
 
-@router.get("/runs", response_model=list[RunSummary])
+@router.get(
+    "/runs",
+    response_model=list[RunSummary],
+    dependencies=[Depends(require_role("viewer"))],
+)
 def list_runs(
     request: Request,
     dag_id: str | None = None,
@@ -329,7 +392,8 @@ def list_runs(
 
 @router.get(
     "/runs/{run_id}",
-    response_model=RunDetailsResponse
+    response_model=RunDetailsResponse,
+    dependencies=[Depends(require_role("viewer"))],
 )
 def get_run_details(run_id: str, request: Request):
 
@@ -347,7 +411,9 @@ def get_run_details(run_id: str, request: Request):
                 detail=f"Run '{run_id}' was not found."
             )
 
-        task_executions = metadata_store.get_task_executions(run_id)
+        task_executions = sanitize_execution_records(
+            metadata_store.get_task_executions(run_id)
+        )
 
         task_attempts = {}
 
@@ -355,7 +421,7 @@ def get_run_details(run_id: str, request: Request):
 
             execution_id = task_execution["id"]
 
-            task_attempts[str(execution_id)] = (
+            task_attempts[str(execution_id)] = sanitize_execution_records(
                 metadata_store.get_task_attempts(execution_id)
             )
 
@@ -399,7 +465,7 @@ def update_backfill_progress(job_id, event):
 
             result = event["result"]
 
-            job["results"].append(result)
+            job["results"].append(sanitize_execution_records([result])[0])
 
             job["completed"] += 1
 
@@ -499,7 +565,7 @@ def execute_backfill_job(
 
                 job["status"] = "FAILED"
 
-                job["error"] = str(error)
+                job["error"] = "Backfill failed. Contact an administrator."
 
                 job["completed_at"] = datetime.now(timezone.utc)
 
@@ -509,7 +575,8 @@ def execute_backfill_job(
 @router.post(
     "/dags/{dag_id}/backfill",
     response_model=BackfillSubmissionResponse,
-    status_code=202
+    status_code=202,
+    dependencies=[Depends(require_role("operator"))],
 )
 def backfill_dag(
     dag_id: str,
@@ -585,6 +652,20 @@ def backfill_dag(
                 interval
             )
 
+            max_runs = 1000
+            estimated_runs = (
+                int(
+                    (backfill_request.end_date - backfill_request.start_date)
+                    / interval
+                )
+                + 1
+            )
+            if estimated_runs > max_runs:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Backfills are limited to {max_runs} logical dates.",
+                )
+
             arguments = {
                 "start_date": backfill_request.start_date,
                 "end_date": backfill_request.end_date,
@@ -607,6 +688,35 @@ def backfill_dag(
         job_id = str(uuid.uuid4())
 
         with _BACKFILL_LOCK:
+
+            active_jobs = sum(
+                job["status"] in {"QUEUED", "RUNNING"}
+                for job in _BACKFILL_JOBS.values()
+            )
+            if active_jobs >= MAX_ACTIVE_BACKFILLS:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many backfill jobs are already active.",
+                )
+
+            if len(_BACKFILL_JOBS) >= MAX_STORED_BACKFILL_JOBS:
+                completed_jobs = sorted(
+                    (
+                        job for job in _BACKFILL_JOBS.values()
+                        if job["status"] in {"COMPLETED", "FAILED"}
+                    ),
+                    key=lambda job: job["created_at"],
+                )
+                while (
+                    len(_BACKFILL_JOBS) >= MAX_STORED_BACKFILL_JOBS
+                    and completed_jobs
+                ):
+                    _BACKFILL_JOBS.pop(completed_jobs.pop(0)["job_id"], None)
+                if len(_BACKFILL_JOBS) >= MAX_STORED_BACKFILL_JOBS:
+                    raise HTTPException(
+                        status_code=429,
+                        detail="Backfill job capacity is full.",
+                    )
 
             if dag_id not in _DAG_BACKFILL_LOCKS:
                 _DAG_BACKFILL_LOCKS[dag_id] = threading.Lock()
@@ -669,11 +779,10 @@ def backfill_dag(
     except HTTPException:
         raise
 
-    except (ValueError, TypeError) as error:
-
+    except (ValueError, TypeError):
         raise HTTPException(
             status_code=400,
-            detail=str(error)
+            detail="The backfill request is invalid."
         )
 
     except Exception:
@@ -692,7 +801,8 @@ def backfill_dag(
 
 @router.get(
     "/backfills/{job_id}",
-    response_model=BackfillJobResponse
+    response_model=BackfillJobResponse,
+    dependencies=[Depends(require_role("viewer"))],
 )
 def get_backfill_status(job_id: str):
 

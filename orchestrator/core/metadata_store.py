@@ -28,7 +28,15 @@ class MetadataStore:
             "dbname": os.getenv("DB_NAME"),
             "user": os.getenv("DB_USER"),
             "password": os.getenv("DB_PASSWORD") or None,
+            "sslmode": os.getenv("DB_SSLMODE", "prefer").strip().lower(),
+            "connect_timeout": 10,
+            "application_name": "industrial-maintenance-orchestrator",
         }
+
+        if self.db_config["sslmode"] not in {
+            "disable", "allow", "prefer", "require", "verify-ca", "verify-full"
+        }:
+            raise ValueError("DB_SSLMODE is not a supported PostgreSQL SSL mode.")
 
         # Identify the configuration fields that are mandatory.
         required_fields = ("dbname", "user")

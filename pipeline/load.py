@@ -39,11 +39,10 @@ import os
 
 from pipeline import ingestion as ing
 from pipeline import transformation as tr
+from pipeline.db_config import require_database_url, ssl_mode
 
 logger = logging.getLogger(__name__)
 
-DATABASE_URL = os.getenv("DATABASE_URL",
-                         "postgresql://postgres:postgres@localhost:5432/maintanence_industry")
 SCHEMA = os.getenv("WAREHOUSE_SCHEMA", "industrial")
 
 BATCH_DATASETS = tr.BATCH_DATASETS
@@ -141,10 +140,16 @@ def connect():
     except ImportError as error:
         raise LoadError("psycopg2 is not installed: pip install psycopg2-binary") from error
     try:
-        conn = psycopg2.connect(DATABASE_URL, connect_timeout=10)
-    except psycopg2.OperationalError as error:
-        raise LoadError(f"cannot connect to the database (check DATABASE_URL and that "
-                        f"PostgreSQL is running and the database exists): {error}") from error
+        conn = psycopg2.connect(
+            require_database_url(),
+            connect_timeout=10,
+            sslmode=ssl_mode(),
+            application_name="industrial-maintenance-pipeline",
+        )
+    except (psycopg2.OperationalError, ValueError) as error:
+        raise LoadError(
+            "cannot connect to PostgreSQL; check DATABASE_URL, DB_SSLMODE, and server availability"
+        ) from error
     conn.set_client_encoding("UTF8")
     return conn
 

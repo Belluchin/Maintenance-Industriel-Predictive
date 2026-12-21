@@ -67,14 +67,17 @@ class RunDetailsResponse(BaseModel):
 # -------------------------
 
 class BackfillRequest(BaseModel):
+    class Config:
+        extra = "forbid"
+
     mode: Literal["FULL", "INCREMENTAL", "SELECTIVE"] = "FULL"
 
     start_date: datetime | None = None
     end_date: datetime | None = None
 
-    interval_days: int = Field(default=1, gt=0)
+    interval_days: int = Field(default=1, gt=0, le=3660)
 
-    logical_dates: list[datetime] = Field(default_factory=list)
+    logical_dates: list[datetime] = Field(default_factory=list, max_items=1000)
 
     selective_mode: Literal["FULL", "INCREMENTAL"] = "FULL"
 

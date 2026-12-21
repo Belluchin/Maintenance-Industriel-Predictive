@@ -3,7 +3,8 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Response
+from fastapi import Depends, FastAPI, Response
+from starlette.responses import JSONResponse
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 # Import orchestrator components.
@@ -13,7 +14,7 @@ from core.dag_manager import DAG
 from core.scheduler import Scheduler
 
 # Import the API router.
-from api.routes import router
+from api.routes import require_role, router
 
 
 # -------------------------
@@ -133,15 +134,42 @@ app = FastAPI(
         "monitoring execution history, and performing backfills."
     ),
     version="1.0.0",
-    lifespan=lifespan
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
+
+
+@app.middleware("http")
+async def apply_http_security(request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            request_size = int(content_length)
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length."})
+        if request_size < 0:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length."})
+        if request_size > 1_048_576:
+            return JSONResponse(status_code=413, content={"detail": "Request body is too large."})
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # -------------------------
 # PROMETHEUS METRICS
 # -------------------------
 
-@app.get("/metrics", include_in_schema=False)
+@app.get(
+    "/metrics",
+    include_in_schema=False,
+    dependencies=[Depends(require_role("viewer"))],
+)
 def metrics():
 
     return Response(
